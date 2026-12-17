@@ -27,7 +27,11 @@ public static class WavCheck
         if (Encoding.ASCII.GetString(b, 36, 4) != "data") return "falta data";
         int data = BitConverter.ToInt32(b, 40);
         if (BitConverter.ToInt32(b, 4) != 36 + data || 44 + data != b.Length) return "tamaños de la cabecera";
-        int n = data / (2 * ch);
+        int blockAlign = ch * (bits / 8);
+        if (BitConverter.ToInt16(b, 32) != blockAlign) return "blockAlign incorrecto";
+        if (BitConverter.ToInt32(b, 28) != rate * blockAlign) return "byteRate incorrecto";
+        if (data % blockAlign != 0) return "trama PCM incompleta";
+        int n = data / blockAlign;
         double dur = n / 48.0;
         if (Math.Abs(dur - ms) > 1) return string.Format("dura {0:0.0} ms y la descripción dice {1:0.0}", dur, ms);
         double peak = 0;
