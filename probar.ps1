@@ -3,7 +3,7 @@
 # Genera los sonidos dos veces y comprueba: los mismos bytes en las dos corridas; un WAV por elemento del manifiesto y ninguno
 # de más; cabecera RIFF/WAVE con PCM de 16 bits, 48 kHz y 1 o 2 canales; la duración de la descripción (±1 ms); pico entre
 # −30 y −1 dBFS; sin DC; sin clic al principio ni al final y, en los ambientes, un empalme del bucle como cualquier otra
-# muestra. Sale con 0 si todo pasa.
+# muestra. En los dos swooshes direccionales verifica el sentido del paneo. Sale con 0 si todo pasa.
 $ErrorActionPreference = 'Stop'
 try { [Console]::OutputEncoding = [System.Text.Encoding]::UTF8 } catch { }
 
@@ -14,8 +14,21 @@ using System.Text;
 
 public static class WavCheck
 {
+    // En PCM estéreo de 16 bits, el balance es positivo si domina la izquierda.
+    static double EnergyBalance(byte[] b, int start, int end)
+    {
+        double balance = 0;
+        for (int i = start; i < end; i++)
+        {
+            double left = BitConverter.ToInt16(b, 44 + 4 * i);
+            double right = BitConverter.ToInt16(b, 44 + 4 * i + 2);
+            balance += left * left - right * right;
+        }
+        return balance;
+    }
+
     // Devuelve "" si pasa o el motivo. ms: duración esperada; loop: ambiente en bucle.
-    public static string Check(string path, double ms, bool loop)
+    public static string Check(string path, double ms, bool loop, string id)
     {
         byte[] b = File.ReadAllBytes(path);
         if (b.Length < 44 || Encoding.ASCII.GetString(b, 0, 4) != "RIFF" || Encoding.ASCII.GetString(b, 8, 4) != "WAVE") return "no es RIFF/WAVE";
@@ -34,6 +47,16 @@ public static class WavCheck
         int n = data / blockAlign;
         double dur = n / 48.0;
         if (Math.Abs(dur - ms) > 1) return string.Format("dura {0:0.0} ms y la descripción dice {1:0.0}", dur, ms);
+        bool startsLeft = id == "swoosh-izquierda-derecha";
+        if (startsLeft || id == "swoosh-derecha-izquierda")
+        {
+            if (ch != 2) return "el paneo requiere dos canales";
+            // Evita los fundidos de los extremos y el cruce por el centro.
+            double early = EnergyBalance(b, n / 5, 2 * n / 5);
+            double late = EnergyBalance(b, 3 * n / 5, 4 * n / 5);
+            if (startsLeft && (early <= 0 || late >= 0)) return "se esperaba paneo de izquierda a derecha";
+            if (!startsLeft && (early >= 0 || late <= 0)) return "se esperaba paneo de derecha a izquierda";
+        }
         double peak = 0;
         for (int c = 0; c < ch; c++)
         {
@@ -84,7 +107,7 @@ try {
         $ruta = Join-Path $a ($e.file.Replace('/', '\'))
         $esperados[$ruta.ToLowerInvariant()] = $true
         if (-not (Test-Path -LiteralPath $ruta)) { Write-Host "  $($e.id): falta $($e.file)" -ForegroundColor Red; $fallos++; continue }
-        $motivo = [WavCheck]::Check($ruta, $ms, $e.description.StartsWith('Ambiente en bucle'))
+        $motivo = [WavCheck]::Check($ruta, $ms, $e.description.StartsWith('Ambiente en bucle'), $e.id)
         if ($motivo) { Write-Host "  $($e.id): $motivo" -ForegroundColor Red; $fallos++ }
         $h1 = (Get-FileHash -LiteralPath $ruta -Algorithm SHA256).Hash
         $h2 = (Get-FileHash -LiteralPath (Join-Path $b ($e.file.Replace('/', '\'))) -Algorithm SHA256).Hash
